@@ -7,7 +7,7 @@ Pêche automatique, relance des matchs Ranked et autoclicker. Rien à installer 
 1. Installe Git : https://git-scm.com/download/win (options par défaut).
 2. Ouvre **PowerShell** et colle :
    ```powershell
-   git clone URL_DU_REPO "$env:USERPROFILE\Documents\fishbot"
+   git clone https://github.com/Pallalgriglivor/silly-linguine-cat-scripts.git "$env:USERPROFILE\Documents\fishbot"
    ```
 3. Mets le jeu en **fenêtré** ou **plein écran fenêtré** (pas plein écran exclusif).
 
