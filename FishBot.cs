@@ -425,14 +425,27 @@ namespace FishBot
 
         public static void PlayBar(int barY)
         {
-            double lastSeen = Now(), prevT = -1, prevRel = 0, vrel = 0, popT = Now();
+            double lastSeen = Now(), prevT = -1, prevRel = 0, vrel = 0, popT = Now(), lastPress = Now();
             int presses = 0;
             Log("Mini-jeu : barre de timing");
             SaveDebug("bar_start");
             while (!CheckStop())
             {
-                if (!IsForeground()) { Thread.Sleep(100); continue; }
+                if (!IsForeground()) { Thread.Sleep(100); lastPress = Now(); continue; }
                 if (PopupShown(ref popT)) break;
+
+                // Filet de securite : si la barre n'est pas validee au bout de 10 s (zone trop
+                // etroite, curseur trop rapide...), on appuie quand meme pour que la partie continue.
+                if (Now() - lastPress > 10)
+                {
+                    Key(VK_SPACE);
+                    Log("  barre non validee depuis 10 s : appui au hasard pour continuer");
+                    SaveDebug("bar_timeout");
+                    Thread.Sleep(350);
+                    lastPress = Now(); prevT = -1; vrel = 0;
+                    continue;
+                }
+
                 Frame f = Capture(0, barY - 2, Client.Width, 5);
                 int x0, x1, g0, g1, cx;
                 bool ok = AnalyzeBar(f, barY, out x0, out x1, out g0, out g1, out cx);
@@ -471,7 +484,7 @@ namespace FishBot
                     Log("  barre validee (#" + presses + ")");
                     SaveDebug("bar_press");
                     Thread.Sleep(350);
-                    prevT = -1; vrel = 0;
+                    prevT = -1; vrel = 0; lastPress = Now();
                 }
             }
         }
