@@ -213,6 +213,7 @@ namespace FishBot
             int by = LocateBar(f);
             if (by >= 0) { s = new State(); s.Name = "bar"; s.Y = by; return s; }
             if ((s = LocateBeats(f)) != null) return s;
+            if ((s = LocateLetter(f)) != null) return s;
             if ((s = LocateCircle(f)) != null) return s;
             if ((s = LocateButton(f)) != null) return s;
             return new State();
@@ -821,6 +822,240 @@ namespace FishBot
                 }
             }
             Log("  rythme termine (" + presses + " notes jouees)");
+        }
+
+        // ---- Quick Letter Type (disque jaune avec une lettre bleu clair a taper)
+        public const int GLYPH = 28;
+        public static string LettersFile = "";
+        static List<KeyValuePair<char, bool[]>> templates = new List<KeyValuePair<char, bool[]>>();
+
+        public static bool IsLetterFill(int r, int g, int b) { return b > 200 && g > 200 && r > 100 && r < 215; }
+
+        public static State LocateLetter(Frame f)
+        {
+            int r, g, b;
+            List<int> xs = new List<int>(), ys = new List<int>();
+            for (int y = f.OY + f.H / 12; y < f.OY + f.H * 95 / 100; y += 3)
+                for (int x = f.OX; x < f.OX + f.W; x += 3)
+                {
+                    f.Get(x, y, out r, out g, out b);
+                    if (IsYellow(r, g, b)) { xs.Add(x); ys.Add(y); }
+                }
+            if (xs.Count * 9 < f.W * f.H * 0.002) return null;
+            List<int> sx = new List<int>(xs), sy = new List<int>(ys);
+            sx.Sort(); sy.Sort();
+            int cx = sx[sx.Count / 2], cy = sy[sy.Count / 2];
+            List<double> d = new List<double>();
+            for (int i = 0; i < xs.Count; i++) d.Add(Math.Sqrt((xs[i] - cx) * (xs[i] - cx) + (ys[i] - cy) * (ys[i] - cy)));
+            d.Sort();
+            int rad = (int)d[(int)(d.Count * 0.75)] + 10;
+            for (int it = 0; it < 3; it++)
+            {
+                int lo, hi;
+                if (!YellowExtent(f, cx, cy, 1, 0, (int)(rad * 1.6), out lo, out hi)) return null;
+                cx = (lo + hi) / 2; int rx = (hi - lo) / 2;
+                if (!YellowExtent(f, cx, cy, 0, 1, (int)(rad * 1.6), out lo, out hi)) return null;
+                cy = (lo + hi) / 2;
+                rad = Math.Max(rx, (hi - lo) / 2);
+            }
+            if (rad < 15) return null;
+            // une lettre bleu clair au centre, et pas d'anneau vert autour (sinon c'est le mini-jeu du cercle)
+            int fill = 0, tot = 0;
+            for (int y = cy - rad * 6 / 10; y <= cy + rad * 6 / 10; y += 2)
+                for (int x = cx - rad * 6 / 10; x <= cx + rad * 6 / 10; x += 2)
+                {
+                    f.Get(x, y, out r, out g, out b); tot++;
+                    if (IsLetterFill(r, g, b)) fill++;
+                }
+            if (fill < tot * 0.03) return null;
+            int greenDirs = 0;
+            for (int k = 0; k < 16; k++)
+            {
+                double a = k * Math.PI / 8;
+                for (double rr = rad * 1.0; rr < rad * 1.5; rr += 2)
+                {
+                    f.Get(cx + (int)(Math.Cos(a) * rr), cy + (int)(Math.Sin(a) * rr), out r, out g, out b);
+                    if (IsGreen(r, g, b)) { greenDirs++; break; }
+                }
+            }
+            if (greenDirs >= 4) return null;
+            State s = new State(); s.Name = "letter"; s.X = cx; s.Y = cy; s.R = rad;
+            return s;
+        }
+
+        // Forme de la lettre (pixels bleu clair), recadree et mise a l'echelle dans une grille 28x28
+        // en gardant les proportions (un I reste fin).
+        public static bool[] ExtractGlyph(Frame f, State s)
+        {
+            int r, g, b, lim = (int)(s.R * 0.78);
+            int minX = int.MaxValue, maxX = int.MinValue, minY = int.MaxValue, maxY = int.MinValue, count = 0;
+            for (int y = s.Y - lim; y <= s.Y + lim; y++)
+                for (int x = s.X - lim; x <= s.X + lim; x++)
+                {
+                    if ((x - s.X) * (x - s.X) + (y - s.Y) * (y - s.Y) > lim * lim) continue;
+                    f.Get(x, y, out r, out g, out b);
+                    if (!IsLetterFill(r, g, b)) continue;
+                    count++;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            if (count < 20) return null;
+            int bw = maxX - minX + 1, bh = maxY - minY + 1;
+            double scale = (GLYPH - 1) / (double)Math.Max(bw, bh);
+            int gw = Math.Max(1, (int)Math.Round(bw * scale)), gh = Math.Max(1, (int)Math.Round(bh * scale));
+            int ox = (GLYPH - gw) / 2, oy = (GLYPH - gh) / 2;
+            bool[] grid = new bool[GLYPH * GLYPH];
+            for (int gy = 0; gy < gh; gy++)
+                for (int gx = 0; gx < gw; gx++)
+                {
+                    int px = minX + (int)((gx + 0.5) / scale), py = minY + (int)((gy + 0.5) / scale);
+                    f.Get(px, py, out r, out g, out b);
+                    grid[(oy + gy) * GLYPH + ox + gx] = IsLetterFill(r, g, b);
+                }
+            return grid;
+        }
+
+        public static double GlyphSimilarity(bool[] a, bool[] b)
+        {
+            int inter = 0, uni = 0;
+            for (int i = 0; i < a.Length; i++) { if (a[i] && b[i]) inter++; if (a[i] || b[i]) uni++; }
+            return uni == 0 ? 0 : (double)inter / uni;
+        }
+
+        public static string GlyphToHex(bool[] g)
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            for (int i = 0; i < g.Length; i += 4)
+            {
+                int v = 0;
+                for (int k = 0; k < 4; k++) if (i + k < g.Length && g[i + k]) v |= 8 >> k;
+                sb.Append(v.ToString("x"));
+            }
+            return sb.ToString();
+        }
+
+        static bool[] HexToGlyph(string hex)
+        {
+            bool[] g = new bool[GLYPH * GLYPH];
+            for (int i = 0; i < hex.Length && i * 4 < g.Length; i++)
+            {
+                int v = Convert.ToInt32(hex[i].ToString(), 16);
+                for (int k = 0; k < 4; k++) if (i * 4 + k < g.Length) g[i * 4 + k] = (v & (8 >> k)) != 0;
+            }
+            return g;
+        }
+
+        // Fichier texte : une ligne "A 28 <hex>" par modele (plusieurs modeles par lettre possibles).
+        public static int LoadLetters()
+        {
+            templates.Clear();
+            if (LettersFile == "" || !File.Exists(LettersFile)) return 0;
+            foreach (string line in File.ReadAllLines(LettersFile))
+            {
+                string[] p = line.Trim().Split(' ');
+                if (p.Length != 3 || p[0].Length != 1 || p[1] != GLYPH.ToString()) continue;
+                templates.Add(new KeyValuePair<char, bool[]>(char.ToUpper(p[0][0]), HexToGlyph(p[2])));
+            }
+            return templates.Count;
+        }
+
+        public static void LearnLetter(char c, bool[] glyph)
+        {
+            templates.Add(new KeyValuePair<char, bool[]>(c, glyph));
+            if (LettersFile != "")
+                File.AppendAllText(LettersFile, c + " " + GLYPH + " " + GlyphToHex(glyph) + Environment.NewLine);
+        }
+
+        public static char MatchLetter(bool[] glyph, out double score)
+        {
+            score = 0;
+            char best = '\0';
+            foreach (KeyValuePair<char, bool[]> t in templates)
+            {
+                double sc = GlyphSimilarity(glyph, t.Value);
+                if (sc > score) { score = sc; best = t.Key; }
+            }
+            return score >= 0.72 ? best : '\0';
+        }
+
+        public static int KnownLetters()
+        {
+            HashSet<char> set = new HashSet<char>();
+            foreach (KeyValuePair<char, bool[]> t in templates) set.Add(t.Key);
+            return set.Count;
+        }
+
+        // Attend que l'utilisateur tape une lettre (A-Z). Renvoie '\0' si rien avant la fin du delai.
+        static char WaitUserLetter(double timeout)
+        {
+            for (int vk = 0x41; vk <= 0x5A; vk++) Win.KeyHit(vk);
+            double end = Now() + timeout;
+            while (Now() < end && !CheckStop())
+            {
+                for (int vk = 0x41; vk <= 0x5A; vk++)
+                    if (Win.KeyHit(vk) || Win.KeyDown(vk)) return (char)vk;
+                Thread.Sleep(5);
+            }
+            return '\0';
+        }
+
+        public static void PlayLetters()
+        {
+            double lastSeen = Now(), popT = Now(), lastPressT = -10;
+            bool[] lastGlyph = null;
+            int lastX = 0, lastY = 0, typed = 0;
+            bool goneSincePress = true;
+            Log("Mini-jeu : lettres (" + KnownLetters() + "/26 lettres connues)");
+            SaveDebug("letter_start");
+            while (!CheckStop())
+            {
+                if (!IsForeground()) { Thread.Sleep(100); continue; }
+                if (PopupShown(ref popT)) break;
+                Frame f = CaptureClient();
+                State s = LocateLetter(f);
+                double t = Now();
+                if (s == null)
+                {
+                    goneSincePress = true;
+                    if (t - lastSeen > 1.5) break;
+                    Thread.Sleep(15);
+                    continue;
+                }
+                lastSeen = t;
+                bool[] glyph = ExtractGlyph(f, s);
+                if (glyph == null) { Thread.Sleep(10); continue; }
+
+                // meme lettre au meme endroit que celle qu'on vient de taper : on attend la suivante
+                bool moved = Math.Abs(s.X - lastX) > s.R / 2 || Math.Abs(s.Y - lastY) > s.R / 2;
+                if (lastGlyph != null && !goneSincePress && !moved && GlyphSimilarity(glyph, lastGlyph) > 0.8 && t - lastPressT < 3.5)
+                {
+                    Thread.Sleep(15);
+                    continue;
+                }
+
+                double score;
+                char c = MatchLetter(glyph, out score);
+                if (c != '\0')
+                {
+                    Key(c);
+                    typed++;
+                    Log("  lettre " + c + " (ressemblance " + (int)(score * 100) + " %)");
+                }
+                else
+                {
+                    Log("  Lettre inconnue : tape-la au clavier, je l'apprends !");
+                    SaveDebug("letter_unknown");
+                    try { Console.Beep(1000, 150); } catch { }
+                    c = WaitUserLetter(3.5);
+                    if (c == '\0') { Log("  pas de touche tapee, lettre non apprise"); lastGlyph = glyph; lastPressT = Now(); lastX = s.X; lastY = s.Y; goneSincePress = false; continue; }
+                    LearnLetter(c, glyph);
+                    Log("  lettre " + c + " apprise (" + KnownLetters() + "/26 connues)");
+                }
+                lastGlyph = glyph; lastPressT = Now(); lastX = s.X; lastY = s.Y; goneSincePress = false;
+            }
+            Log("  lettres terminees (" + typed + " tapees automatiquement)");
         }
 
         // ---- boutons Cast! / Catch!

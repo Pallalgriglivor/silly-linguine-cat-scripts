@@ -84,6 +84,8 @@ if ($TestOcr) {
 [FishBot.Bot]::BeatDelay = $BeatDelay / 1000.0
 [FishBot.Bot]::Debug = [bool]$DebugShots
 [FishBot.Bot]::DebugDir = Join-Path $here 'debug'
+[FishBot.Bot]::LettersFile = Join-Path $here 'letters.txt'
+[void][FishBot.Bot]::LoadLetters()
 
 if (-not [FishBot.Bot]::FindGame($processName)) {
     Write-Host "Jeu introuvable : lance '$processName' (pas reduit) puis relance le bot." -ForegroundColor Red
@@ -96,6 +98,7 @@ if (-not $script:ocr) {
 Write-Host "Bot de peche pret. Fenetre du jeu : $([FishBot.Bot]::Client)" -ForegroundColor Green
 Write-Host "Garde le jeu au premier plan. F8 = pause/reprise, F9 = quitter." -ForegroundColor Yellow
 Write-Host "Poissons gardes si la rarete contient : $($KeepWords -join ', ')" -ForegroundColor Cyan
+Write-Host "Lettres connues : $([FishBot.Bot]::KnownLetters())/26 (une lettre inconnue = bip, tape-la et elle est apprise)" -ForegroundColor Cyan
 
 [void][FishBot.Win]::KeyHit(0x77); [void][FishBot.Win]::KeyHit(0x78)
 
@@ -141,6 +144,7 @@ while (-not [FishBot.Bot]::StopRequested) {
         'bar'    { [FishBot.Bot]::PlayBar($s.Y) }
         'circle' { [FishBot.Bot]::PlayCircle($s) }
         'beats'  { [FishBot.Bot]::PlayBeats($s) }
+        'letter' { [FishBot.Bot]::PlayLetters() }
         'popup' {
             $w = $s.Rt - $s.L; $h = $s.B - $s.T
             if (([DateTime]::Now - $lastPopupAction).TotalSeconds -lt 3) {

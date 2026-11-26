@@ -27,9 +27,11 @@ Dans tous les scripts : **F8** = pause / reprise, **F9** = arrêter.
 powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\Documents\fishbot\fishbot.ps1"
 ```
 
-Fait tout seul : Cast, barre de timing, Catch, mini-jeux (rythme 1/2/3, barres, cercle). Garde les **Légendaires** (Keep), vend le reste (Sell). Si le sac est plein, il vend quand même. Si la rareté n'est pas lisible, il garde le poisson par sécurité.
+Fait tout seul : Cast, barre de timing, Catch, mini-jeux (rythme 1/2/3, barres, cercle, lettres). Garde les **Légendaires** (Keep), vend le reste (Sell). Si le sac est plein, il vend quand même. Si la rareté n'est pas lisible, il garde le poisson par sécurité.
 
 Le jeu doit rester **au premier plan** (le script envoie des touches). Si tu cliques ailleurs, il attend que tu reviennes sur le jeu.
+
+**Mini-jeu des lettres (Quick Letter Type)** : le bot reconnaît les lettres grâce aux modèles de `letters.txt`. Quand il tombe sur une lettre qu'il ne connaît pas encore, il **bipe** : tape-la toi-même, il l'apprend et la tapera tout seul ensuite. Pour partager les lettres apprises, envoie `letters.txt` sur le repo (commit + push).
 
 Réglages :
 
@@ -62,5 +64,6 @@ Demande l'intervalle (Entrée = 5 s), puis laisse 5 s pour placer la souris sur 
 |---|---|
 | `fishbot.ps1` | Bot de pêche (boucle principale, OCR de la rareté) |
 | `FishBot.cs` | Capture d'écran, détection des mini-jeux, envoi des touches |
+| `letters.txt` | Formes des lettres apprises pour le mini-jeu des lettres |
 | `ranked.ps1` / `Ranked.cs` | Relance des matchs Ranked |
 | `autoclick.ps1` | Autoclicker simple |
