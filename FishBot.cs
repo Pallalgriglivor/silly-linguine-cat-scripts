@@ -70,6 +70,7 @@ namespace FishBot
         [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr e);
         [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+        [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);
 
         public static bool KeyHit(int vk) { return (GetAsyncKeyState(vk) & 0x0001) != 0; }
         public static bool KeyDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
@@ -99,9 +100,18 @@ namespace FishBot
         }
 
         // ---- fenetre
+        // Attente precise a la milliseconde (Thread.Sleep seul peut deborder de ~15 ms).
+        public static void PreciseWait(double seconds)
+        {
+            double end = Now() + seconds;
+            if (seconds > 0.004) Thread.Sleep((int)((seconds - 0.003) * 1000));
+            while (Now() < end) Thread.SpinWait(50);
+        }
+
         public static bool FindGame(string processName)
         {
             Win.SetProcessDPIAware();
+            try { Win.timeBeginPeriod(1); } catch { }   // minuterie Windows a 1 ms pour des attentes precises
             foreach (Process p in Process.GetProcessesByName(processName))
             {
                 if (p.MainWindowHandle != IntPtr.Zero) { Hwnd = p.MainWindowHandle; return UpdateRect(); }
@@ -369,6 +379,7 @@ namespace FishBot
             int y0 = bestY, y1 = bestY;
             for (int y = bestY; y >= f.OY + f.H / 10; y -= 3) { if (counts[y - f.OY] >= best * 0.6) y0 = y; else break; }
             for (int y = bestY; y < f.OY + f.H * 9 / 10; y += 3) { if (counts[y - f.OY] >= best * 0.6) y1 = y; else break; }
+            LastBarHalf = Math.Max(2, (y1 - y0) / 2);
             return (y0 + y1) / 2;
         }
 
@@ -389,8 +400,9 @@ namespace FishBot
             // plus longue zone verte (trous jusqu'a 16 px toleres : le curseur noir la coupe en deux).
             // Aux difficultes elevees la zone verte fait quelques px et est plus sombre : test elargi,
             // et a defaut on vise le centre de la zone jaune.
-            LongestBarRun(f, y, x0, x1, true, out g0, out g1);
-            if (g0 < 0) LongestBarRun(f, y, x0, x1, false, out g0, out g1);
+            LongestBarRun(f, y, x0, x1, 0, out g0, out g1);                 // vert normal
+            if (g0 < 0 || g1 - g0 < 3) LongestBarRun(f, y, x0, x1, 1, out g0, out g1);   // vert sombre / etroit
+            if (g0 < 0) LongestBarRun(f, y, x0, x1, 2, out g0, out g1);     // a defaut : zone jaune
             // curseur : trait noir a l'interieur de la barre
             int best = -1, bestLen = 0, cs = -1;
             for (int x = x0 + 1; x < x1; x++)
@@ -409,15 +421,52 @@ namespace FishBot
         }
 
         public static bool IsBarGreen(int r, int g, int b) { return g > 90 && r < 100 && g - r > 55 && g - b > 45; }
+        public static int LastBarHalf = 10;
 
-        static void LongestBarRun(Frame f, int y, int x0, int x1, bool green, out int s0, out int s1)
+        // Analyse sur 5 lignes reparties dans la hauteur de la barre : un billet qui passe devant
+        // ne cache la zone verte que sur une partie des lignes. Zone = union des lignes,
+        // curseur = valeur mediane vue sur au moins 2 lignes.
+        public static bool AnalyzeBarMulti(Frame f, int yc, int half, out int x0, out int x1, out int g0, out int g1, out int cursor)
+        {
+            x0 = -1; x1 = -1; g0 = -1; g1 = -1; cursor = -1;
+            int[] offs = { 0, -half * 6 / 10, half * 6 / 10, -half * 3 / 10, half * 3 / 10 };
+            List<int> curs = new List<int>();
+            int okRows = 0;
+            for (int kind = 0; kind < 3 && g0 < 0; kind++)
+            {
+                foreach (int dy in offs)
+                {
+                    int a0, a1, b0, b1, c;
+                    if (!AnalyzeBar(f, yc + dy, out a0, out a1, out b0, out b1, out c)) continue;
+                    if (kind == 0) { okRows++; if (x0 < 0) { x0 = a0; x1 = a1; } if (c >= 0) curs.Add(c); }
+                    int s0, s1;
+                    LongestBarRun(f, yc + dy, a0, a1, kind, out s0, out s1);
+                    if (kind == 0 && (s0 < 0 || s1 - s0 < 3)) continue;
+                    if (s0 < 0) continue;
+                    if (g0 < 0 || s0 < g0) g0 = s0;
+                    if (s1 > g1) g1 = s1;
+                }
+                if (okRows == 0) return false;
+            }
+            if (curs.Count >= 2)
+            {
+                curs.Sort();
+                int med = curs[curs.Count / 2], agree = 0;
+                foreach (int c in curs) if (Math.Abs(c - med) <= 4) agree++;
+                if (agree >= 2) cursor = med;
+            }
+            return true;
+        }
+
+        static void LongestBarRun(Frame f, int y, int x0, int x1, int kind, out int s0, out int s1)
         {
             s0 = -1; s1 = -1;
             int r, g, b, runS = -1, last = -100;
             for (int x = x0; x <= x1; x++)
             {
                 f.Get(x, y, out r, out g, out b);
-                if (green ? IsBarGreen(r, g, b) : IsYellow(r, g, b))
+                bool hit = kind == 0 ? IsGreen(r, g, b) : (kind == 1 ? IsBarGreen(r, g, b) : IsYellow(r, g, b));
+                if (hit)
                 {
                     if (x - last > 16) runS = x;
                     last = x;
@@ -444,9 +493,10 @@ namespace FishBot
             {
                 if (!IsForeground()) { Thread.Sleep(100); continue; }
                 if (PopupShown(ref popT)) break;
-                Frame f = Capture(0, barY - 2, Client.Width, 5);
+                int bh = LastBarHalf;
+                Frame f = Capture(0, barY - bh, Client.Width, 2 * bh + 1);
                 int x0, x1, g0, g1, cx;
-                bool ok = AnalyzeBar(f, barY, out x0, out x1, out g0, out g1, out cx);
+                bool ok = AnalyzeBarMulti(f, barY, bh, out x0, out x1, out g0, out g1, out cx);
                 double t = Now();
                 if (!ok)
                 {
@@ -468,33 +518,35 @@ namespace FishBot
                     {
                         double vi = (rel - prevRel) / dt;
                         vrel = (vrel == 0 || Math.Sign(vi) != Math.Sign(vrel)) ? vi : 0.5 * vrel + 0.5 * vi;
-                        frameDt = 0.8 * frameDt + 0.2 * dt;
+                        if (dt < 0.04) frameDt = 0.8 * frameDt + 0.2 * dt;   // ignore les tours ralentis (verif popup)
                     }
                 }
                 prevT = t; prevRel = rel;
 
                 double half = (g1 - g0) / 2.0;
-                double margin = Math.Max(1.0, half * 0.3);
+                double margin = Math.Max(2.0, half * 0.3);
                 double relp = rel + vrel * Latency;
                 bool press = Math.Abs(relp) <= half - margin && Math.Abs(rel) <= half;
+                bool anticipated = false;
 
-                // Curseur rapide / zone etroite : il peut sauter la zone entre deux captures.
-                // On calcule quand il passera au centre et on appuie a ce moment-la.
-                if (!press && vrel != 0 && Math.Sign(rel) != Math.Sign(vrel))
+                // Seulement si le curseur peut sauter la zone entre deux captures (zone etroite /
+                // curseur rapide) : on calcule quand il passera au centre et on appuie a cet instant.
+                double stepPx = Math.Abs(vrel) * frameDt;
+                if (!press && vrel != 0 && Math.Sign(rel) != Math.Sign(vrel) && stepPx > Math.Max(2.0, half - margin))
                 {
                     double tReach = -rel / vrel;                       // secondes avant le centre
-                    if (tReach < frameDt * 1.6 + Latency)
+                    if (tReach < frameDt * 1.3 + Latency)
                     {
-                        double wait = tReach - Latency;
-                        if (wait > 0) Thread.Sleep((int)(wait * 1000));
+                        PreciseWait(tReach - Latency);
                         press = true;
+                        anticipated = true;
                     }
                 }
                 if (press)
                 {
                     Key(VK_SPACE);
                     presses++;
-                    Log("  barre validee (#" + presses + ")");
+                    Log("  barre validee (#" + presses + (anticipated ? ", anticipee" : "") + ")");
                     SaveDebug("bar_press");
                     Thread.Sleep(350);
                     prevT = -1; vrel = 0;
