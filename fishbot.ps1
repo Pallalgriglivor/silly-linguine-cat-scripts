@@ -146,25 +146,30 @@ while (-not [FishBot.Bot]::StopRequested) {
         'beats'  { [FishBot.Bot]::PlayBeats($s) }
         'letter' { [FishBot.Bot]::PlayLetters() }
         'popup' {
-            $w = $s.Rt - $s.L; $h = $s.B - $s.T
+            # Boutons trouves par leur couleur (ils remontent quand "Backpack full!" s'affiche).
+            # Keep introuvable = bouton grise = sac plein.
+            $sx = 0; $sy = 0; $kx = 0; $ky = 0
+            [FishBot.Bot]::FindPopupButtons($frame, $s, [ref]$sx, [ref]$sy, [ref]$kx, [ref]$ky)
+
+            # Ni Sell ni Keep visibles : popup en train d'apparaitre/disparaitre, ou autre fenetre
+            # (menu Events...). On ne touche a rien et on attend.
+            if ($sx -lt 0 -and $kx -lt 0) { Start-Sleep -Milliseconds 300; continue }
+
             if (([DateTime]::Now - $lastPopupAction).TotalSeconds -lt 3) {
-                # Le popup est toujours la apres notre choix.
+                # Le popup est toujours la apres notre choix : on reessaie.
                 $script:popupTries++
                 $lastPopupAction = [DateTime]::Now
-                if ($script:lastChoiceKeep -and $script:popupTries -ge 2) {
-                    # Keep refuse deux fois (touche puis clic) : le sac est plein, on vend.
-                    [FishBot.Bot]::Log("Keep impossible (sac plein ?) -> SELL")
+                if ($script:lastChoiceKeep -and ($kx -lt 0 -or $script:popupTries -ge 2)) {
+                    [FishBot.Bot]::Log("Keep impossible (sac plein) -> SELL")
                     [FishBot.Bot]::SaveDebug("keep_refuse")
                     $stats.Kept--; $stats.Sold++
                     $script:lastChoiceKeep = $false
-                    $script:popupTries = 0
-                    [FishBot.Bot]::Key(0x31)
-                    Start-Sleep -Milliseconds 1200
-                    continue
                 }
-                # sinon la touche n'a peut-etre pas ete prise : on clique sur le bouton
-                $bx = if ($script:lastChoiceKeep) { $s.L + [int]($w * 0.62) } else { $s.L + [int]($w * 0.38) }
-                [FishBot.Bot]::ClickClient($bx, $s.T + [int]($h * 0.91))
+                if ($script:lastChoiceKeep) {
+                    if ($kx -ge 0) { [FishBot.Bot]::ClickClient($kx, $ky) } else { [FishBot.Bot]::Key(0x32) }
+                } else {
+                    if ($sx -ge 0) { [FishBot.Bot]::ClickClient($sx, $sy) } else { [FishBot.Bot]::Key(0x31) }
+                }
                 Start-Sleep -Milliseconds 1200
                 continue
             }
@@ -184,15 +189,19 @@ while (-not [FishBot.Bot]::StopRequested) {
             $stats.Caught++
             $label = if ($text) { $text } else { '(texte illisible)' }
             if (-not $rarityRead) { $label += ' (rarete non lue, garde par securite)' }
+            if ($keep -and $kx -lt 0 -and $sx -ge 0) {
+                $keep = $false
+                $label += ' (sac plein)'
+            }
             if ($keep) {
                 $stats.Kept++
                 [FishBot.Bot]::Log("Poisson : $label -> KEEP")
                 [FishBot.Bot]::SaveDebug("keep")
-                [FishBot.Bot]::Key(0x32)   # touche 2 = Keep
+                if ($kx -ge 0) { [FishBot.Bot]::ClickClient($kx, $ky) } else { [FishBot.Bot]::Key(0x32) }
             } else {
                 $stats.Sold++
                 [FishBot.Bot]::Log("Poisson : $label -> SELL")
-                [FishBot.Bot]::Key(0x31)   # touche 1 = Sell
+                if ($sx -ge 0) { [FishBot.Bot]::ClickClient($sx, $sy) } else { [FishBot.Bot]::Key(0x31) }
             }
             $script:lastChoiceKeep = $keep
             $lastPopupAction = [DateTime]::Now

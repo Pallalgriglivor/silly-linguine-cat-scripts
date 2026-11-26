@@ -247,6 +247,28 @@ namespace FishBot
             return s;
         }
 
+        // Boutons Sell (vert 62,237,140) et Keep (bleu 89,208,248 ; gris quand le sac est plein)
+        // cherches par couleur dans le bas du popup : leur position change ("Backpack full!" les remonte).
+        public static bool IsSellButton(int r, int g, int b) { return g > 205 && r < 110 && b > 105 && b < 180 && g - b > 60; }
+        public static bool IsKeepButton(int r, int g, int b) { return b > 215 && g > 170 && g < 235 && r < 140 && b - r > 100; }
+
+        public static void FindPopupButtons(Frame f, State p, out int sellX, out int sellY, out int keepX, out int keepY)
+        {
+            int r, g, b, h = p.B - p.T;
+            List<int> sx = new List<int>(), sy = new List<int>(), kx = new List<int>(), ky = new List<int>();
+            for (int y = p.T + h * 55 / 100; y < p.B; y += 2)
+                for (int x = p.L; x < p.Rt; x += 2)
+                {
+                    f.Get(x, y, out r, out g, out b);
+                    if (IsSellButton(r, g, b)) { sx.Add(x); sy.Add(y); }
+                    else if (IsKeepButton(r, g, b)) { kx.Add(x); ky.Add(y); }
+                }
+            int min = Math.Max(20, (p.Rt - p.L) * h / 4000);
+            sellX = sellY = keepX = keepY = -1;
+            if (sx.Count >= min) { sx.Sort(); sy.Sort(); sellX = sx[sx.Count / 2]; sellY = sy[sy.Count / 2]; }
+            if (kx.Count >= min) { kx.Sort(); ky.Sort(); keepX = kx[kx.Count / 2]; keepY = ky[ky.Count / 2]; }
+        }
+
         // Decoupe la zone nom/rarete en lignes de texte (une image par ligne, avec marge blanche) :
         // l'OCR Windows saute parfois un mot seul ("Rare") quand il lit tout le bloc d'un coup.
         public static List<Bitmap> RarityLines(Frame f, State p)
