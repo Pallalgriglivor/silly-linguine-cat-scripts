@@ -380,10 +380,11 @@ namespace FishBot
                 {
                     f.Get(x, y, out r, out g, out b);
                     if (IsPink(r, g, b)) c++;
-                    else if (IsGreen(r, g, b)) gr++;
+                    else if (g > 90 && r < 100 && g - r > 55 && g - b > 45) gr++;   // vert, meme sombre
                     else if (IsYellow(r, g, b)) ye++;
                 }
-                if (gr < 5 || ye < 2) c = 0;   // une vraie barre a toujours sa zone verte et jaune
+                // une vraie barre a toujours sa zone verte (minuscule aux hautes difficultes) et jaune
+                if (gr < 1 || ye < 3) c = 0;
                 counts[y - f.OY] = c;
                 if (c > best) { best = c; bestY = y; }
             }
@@ -864,37 +865,93 @@ namespace FishBot
         public static string LettersFile = "";
         static List<KeyValuePair<char, bool[]>> templates = new List<KeyValuePair<char, bool[]>>();
 
-        public static bool IsLetterFill(int r, int g, int b) { return b > 200 && g > 200 && r > 100 && r < 215; }
+        // Lettre bleu clair (170,246,255). Les reflets blanc-vert du disque vert sont exclus (b < g).
+        public static bool IsLetterFill(int r, int g, int b) { return b > 200 && g > 200 && r > 100 && r < 215 && b >= g - 8 && b - r > 40; }
+        // Disque vert pastel (110,223,116) : la lettre vient d'apparaitre, c'est le meilleur moment pour la taper.
+        public static bool IsDiskGreen(int r, int g, int b) { return g > 150 && r > 40 && g - r > 70 && g - b > 60; }
 
+        // Le disque est vert au debut (meilleur score), puis jaune ("alright").
         public static State LocateLetter(Frame f)
         {
+            State s = LocateDisk(f, IsDiskGreen, false);
+            if (s == null) s = LocateDisk(f, IsDiskYellow, true);
+            return s;
+        }
+
+        // Jaune du disque, reflets clairs compris (255,254,134)
+        public static bool IsDiskYellow(int r, int g, int b) { return r > 170 && g > 170 && b < 175 && Math.Abs(r - g) < 60 && r - b > 80; }
+
+        public static string LastDiskFail = "";
+        static State LocateDisk(Frame f, Func<int, int, int, bool> disk, bool yellow)
+        {
             int r, g, b;
-            List<int> xs = new List<int>(), ys = new List<int>();
+            // 1) zone la plus dense en couleur du disque (grille grossiere) : evite d'etre attire
+            //    par des pixels isoles ailleurs (feuillage, HUD...)
+            int cell = Math.Max(8, f.H / 24);
+            int gw = f.W / cell + 1, gh = f.H / cell + 1;
+            int[] cnt = new int[gw * gh];
             for (int y = f.OY + f.H / 12; y < f.OY + f.H * 95 / 100; y += 3)
                 for (int x = f.OX; x < f.OX + f.W; x += 3)
                 {
                     f.Get(x, y, out r, out g, out b);
-                    if (IsYellow(r, g, b)) { xs.Add(x); ys.Add(y); }
+                    if (disk(r, g, b)) cnt[((y - f.OY) / cell) * gw + (x - f.OX) / cell]++;
                 }
-            if (xs.Count * 9 < f.W * f.H * 0.002) return null;
-            List<int> sx = new List<int>(xs), sy = new List<int>(ys);
-            sx.Sort(); sy.Sort();
-            int cx = sx[sx.Count / 2], cy = sy[sy.Count / 2];
-            List<double> d = new List<double>();
-            for (int i = 0; i < xs.Count; i++) d.Add(Math.Sqrt((xs[i] - cx) * (xs[i] - cx) + (ys[i] - cy) * (ys[i] - cy)));
-            d.Sort();
-            int rad = (int)d[(int)(d.Count * 0.75)] + 10;
+            int best = 0, bx = 0, by = 0;
+            for (int j = 1; j < gh - 1; j++)
+                for (int i = 1; i < gw - 1; i++)
+                {
+                    int sum = 0;
+                    for (int dj = -1; dj <= 1; dj++) for (int di = -1; di <= 1; di++) sum += cnt[(j + dj) * gw + i + di];
+                    if (sum > best) { best = sum; bx = i; by = j; }
+                }
+            if (best * 9 < f.W * f.H * 0.0015) { LastDiskFail = "1"; return null; }
+
+            // 2) centre = mediane des pixels du disque autour de cette zone, puis bords exterieurs
+            int pcx = f.OX + bx * cell + cell / 2, pcy = f.OY + by * cell + cell / 2, reach0 = cell * 4;
+            List<int> xs = new List<int>(), ys = new List<int>();
+            for (int y = pcy - reach0; y <= pcy + reach0; y += 2)
+                for (int x = pcx - reach0; x <= pcx + reach0; x += 2)
+                {
+                    f.Get(x, y, out r, out g, out b);
+                    if (disk(r, g, b)) { xs.Add(x); ys.Add(y); }
+                }
+            if (xs.Count < 20) { LastDiskFail = "2"; return null; }
+            List<int> sxs = new List<int>(xs), sys = new List<int>(ys);
+            sxs.Sort(); sys.Sort();
+            int cx = sxs[sxs.Count / 2], cy = sys[sys.Count / 2];
+            List<double> dist = new List<double>();
+            for (int i = 0; i < xs.Count; i++) dist.Add(Math.Sqrt((xs[i] - cx) * (xs[i] - cx) + (ys[i] - cy) * (ys[i] - cy)));
+            dist.Sort();
+            int rad = Math.Max((int)Math.Sqrt(xs.Count * 4 / Math.PI), (int)dist[(int)(dist.Count * 0.9)]) + 6;
             for (int it = 0; it < 3; it++)
             {
                 int lo, hi;
-                if (!YellowExtent(f, cx, cy, 1, 0, (int)(rad * 1.6), out lo, out hi)) return null;
+                if (!DiskExtent(f, cx, cy, 1, 0, (int)(rad * 1.5), disk, out lo, out hi)) { LastDiskFail = "3"; return null; }
                 cx = (lo + hi) / 2; int rx = (hi - lo) / 2;
-                if (!YellowExtent(f, cx, cy, 0, 1, (int)(rad * 1.6), out lo, out hi)) return null;
+                if (!DiskExtent(f, cx, cy, 0, 1, (int)(rad * 1.5), disk, out lo, out hi)) { LastDiskFail = "4"; return null; }
                 cy = (lo + hi) / 2;
                 rad = Math.Max(rx, (hi - lo) / 2);
             }
-            if (rad < 15) return null;
-            // une lettre bleu clair au centre, et pas d'anneau vert autour (sinon c'est le mini-jeu du cercle)
+            if (rad < 15) { LastDiskFail = "5"; return null; }
+
+            // 3) c'est bien un disque plein : couleur du disque sur le bord, pas au-dela
+            int inside = 0, outside = 0;
+            for (int k = 0; k < 16; k++)
+            {
+                double a = k * Math.PI / 8, ca = Math.Cos(a), sa = Math.Sin(a);
+                bool hit = false;
+                foreach (double fr in new double[] { 0.8, 0.88, 0.95 })
+                {
+                    f.Get(cx + (int)(ca * rad * fr), cy + (int)(sa * rad * fr), out r, out g, out b);
+                    if (disk(r, g, b)) hit = true;
+                }
+                if (hit) inside++;
+                f.Get(cx + (int)(ca * rad * 1.3), cy + (int)(sa * rad * 1.3), out r, out g, out b);
+                if (disk(r, g, b)) outside++;
+            }
+            if (inside < 9 || outside > 5) { LastDiskFail = "6"; return null; }
+
+            // 4) une lettre bleu clair au centre
             int fill = 0, tot = 0;
             for (int y = cy - rad * 6 / 10; y <= cy + rad * 6 / 10; y += 2)
                 for (int x = cx - rad * 6 / 10; x <= cx + rad * 6 / 10; x += 2)
@@ -902,20 +959,42 @@ namespace FishBot
                     f.Get(x, y, out r, out g, out b); tot++;
                     if (IsLetterFill(r, g, b)) fill++;
                 }
-            if (fill < tot * 0.03) return null;
-            int greenDirs = 0;
-            for (int k = 0; k < 16; k++)
+            if (fill < tot * 0.03) { LastDiskFail = "7"; return null; }
+
+            // 5) disque jaune entoure d'un anneau vert = mini-jeu du cercle, pas des lettres
+            if (yellow)
             {
-                double a = k * Math.PI / 8;
-                for (double rr = rad * 1.0; rr < rad * 1.5; rr += 2)
+                int greenDirs = 0;
+                for (int k = 0; k < 16; k++)
                 {
-                    f.Get(cx + (int)(Math.Cos(a) * rr), cy + (int)(Math.Sin(a) * rr), out r, out g, out b);
-                    if (IsGreen(r, g, b)) { greenDirs++; break; }
+                    double a = k * Math.PI / 8;
+                    for (double rr = rad * 1.0; rr < rad * 1.5; rr += 2)
+                    {
+                        f.Get(cx + (int)(Math.Cos(a) * rr), cy + (int)(Math.Sin(a) * rr), out r, out g, out b);
+                        if (IsGreen(r, g, b)) { greenDirs++; break; }
+                    }
                 }
+                if (greenDirs >= 4) { LastDiskFail = "8"; return null; }
             }
-            if (greenDirs >= 4) return null;
             State s = new State(); s.Name = "letter"; s.X = cx; s.Y = cy; s.R = rad;
             return s;
+        }
+
+        static bool DiskExtent(Frame f, int cx, int cy, int dx, int dy, int reach, Func<int, int, int, bool> disk, out int lo, out int hi)
+        {
+            lo = int.MaxValue; hi = int.MinValue;
+            int r, g, b;
+            for (int k = -reach; k <= reach; k++)
+            {
+                f.Get(cx + dx * k, cy + dy * k, out r, out g, out b);
+                if (disk(r, g, b))
+                {
+                    int p = dx != 0 ? cx + k : cy + k;
+                    if (p < lo) lo = p;
+                    if (p > hi) hi = p;
+                }
+            }
+            return hi - lo > 20;
         }
 
         // Forme de la lettre (pixels bleu clair), recadree et mise a l'echelle dans une grille 28x28
