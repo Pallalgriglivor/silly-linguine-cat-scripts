@@ -358,10 +358,10 @@ namespace FishBot
                 {
                     f.Get(x, y, out r, out g, out b);
                     if (IsPink(r, g, b)) c++;
-                    else if (IsGreen(r, g, b)) gr++;
+                    else if (IsBarGreen(r, g, b)) gr++;
                     else if (IsYellow(r, g, b)) ye++;
                 }
-                if (gr < 5 || ye < 2) c = 0;   // une vraie barre a toujours sa zone verte et jaune
+                if (gr < 1 || ye < 3) c = 0;   // une vraie barre a toujours sa zone verte (parfois minuscule) et jaune
                 counts[y - f.OY] = c;
                 if (c > best) { best = c; bestY = y; }
             }
@@ -386,18 +386,11 @@ namespace FishBot
             }
             if (pink < 40 || x1 - x0 < f.W / 8) return false;
 
-            // plus longue zone verte (trous jusqu'a 16 px toleres : le curseur noir la coupe en deux)
-            int runS = -1, last = -100;
-            for (int x = x0; x <= x1; x++)
-            {
-                f.Get(x, y, out r, out g, out b);
-                if (IsGreen(r, g, b))
-                {
-                    if (x - last > 16) runS = x;
-                    last = x;
-                    if (g0 < 0 || last - runS > g1 - g0) { g0 = runS; g1 = last; }
-                }
-            }
+            // plus longue zone verte (trous jusqu'a 16 px toleres : le curseur noir la coupe en deux).
+            // Aux difficultes elevees la zone verte fait quelques px et est plus sombre : test elargi,
+            // et a defaut on vise le centre de la zone jaune.
+            LongestBarRun(f, y, x0, x1, true, out g0, out g1);
+            if (g0 < 0) LongestBarRun(f, y, x0, x1, false, out g0, out g1);
             // curseur : trait noir a l'interieur de la barre
             int best = -1, bestLen = 0, cs = -1;
             for (int x = x0 + 1; x < x1; x++)
@@ -415,6 +408,24 @@ namespace FishBot
             return true;
         }
 
+        public static bool IsBarGreen(int r, int g, int b) { return g > 90 && r < 100 && g - r > 55 && g - b > 45; }
+
+        static void LongestBarRun(Frame f, int y, int x0, int x1, bool green, out int s0, out int s1)
+        {
+            s0 = -1; s1 = -1;
+            int r, g, b, runS = -1, last = -100;
+            for (int x = x0; x <= x1; x++)
+            {
+                f.Get(x, y, out r, out g, out b);
+                if (green ? IsBarGreen(r, g, b) : IsYellow(r, g, b))
+                {
+                    if (x - last > 16) runS = x;
+                    last = x;
+                    if (s0 < 0 || last - runS > s1 - s0) { s0 = runS; s1 = last; }
+                }
+            }
+        }
+
         // Verifie (au plus toutes les 0,3 s) si le popup du poisson est apparu : fin du mini-jeu.
         public static bool PopupShown(ref double lastCheck)
         {
@@ -425,7 +436,7 @@ namespace FishBot
 
         public static void PlayBar(int barY)
         {
-            double lastSeen = Now(), prevT = -1, prevRel = 0, vrel = 0, popT = Now();
+            double lastSeen = Now(), prevT = -1, prevRel = 0, vrel = 0, popT = Now(), frameDt = 0.01;
             int presses = 0;
             Log("Mini-jeu : barre de timing");
             SaveDebug("bar_start");
@@ -457,14 +468,29 @@ namespace FishBot
                     {
                         double vi = (rel - prevRel) / dt;
                         vrel = (vrel == 0 || Math.Sign(vi) != Math.Sign(vrel)) ? vi : 0.5 * vrel + 0.5 * vi;
+                        frameDt = 0.8 * frameDt + 0.2 * dt;
                     }
                 }
                 prevT = t; prevRel = rel;
 
                 double half = (g1 - g0) / 2.0;
-                double margin = Math.Max(2.0, half * 0.3);
+                double margin = Math.Max(1.0, half * 0.3);
                 double relp = rel + vrel * Latency;
-                if (Math.Abs(relp) <= half - margin && Math.Abs(rel) <= half)
+                bool press = Math.Abs(relp) <= half - margin && Math.Abs(rel) <= half;
+
+                // Curseur rapide / zone etroite : il peut sauter la zone entre deux captures.
+                // On calcule quand il passera au centre et on appuie a ce moment-la.
+                if (!press && vrel != 0 && Math.Sign(rel) != Math.Sign(vrel))
+                {
+                    double tReach = -rel / vrel;                       // secondes avant le centre
+                    if (tReach < frameDt * 1.6 + Latency)
+                    {
+                        double wait = tReach - Latency;
+                        if (wait > 0) Thread.Sleep((int)(wait * 1000));
+                        press = true;
+                    }
+                }
+                if (press)
                 {
                     Key(VK_SPACE);
                     presses++;
